@@ -2338,7 +2338,9 @@
           const pre = form.querySelector(`#lk-att-${guest.rsvpStatus}`);
           if (pre) pre.checked = true;
         }
-        buildCheckinCard(guest, gbCode, gbCtx.cfg).then((card) => {
+        // Kartu QR hanya untuk paket yang menyertakan QR undangan (fitur `qr` di buku tamu).
+        const qrOn = !(info.features && info.features.qr === false);
+        if (qrOn) buildCheckinCard(guest, gbCode, gbCtx.cfg).then((card) => {
           if (!gbCode) return;
           checkinEl = card;
           form.after(card);
