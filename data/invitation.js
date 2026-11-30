@@ -178,10 +178,10 @@ window.INVITATION_DATA = {
   // Salin nilainya dari dasbor buku tamu: Pengaturan > Integrasi undangan. slug bawaannya `slug` di atas.
   // appUrl (opsional): alamat aplikasi buku tamu; QR lalu berisi tautan /<slug>/u/<kode>, bukan kode mentah.
   guestbook: {
-    url: "",
-    anonKey: "",
-    slug: "",
-    appUrl: ""
+    url: "https://pdkkloeuncgdtxbyearx.supabase.co",
+    anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBka2tsb2V1bmNnZHR4YnllYXJ4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMDE0ODgsImV4cCI6MjExMTU3NzQ4OH0.Yvr7t5hR3s2Uz89XyLQBdCQgWSz_U15ExsJz3Nnh0fc",
+    slug: "nadia-dimas",
+    appUrl: "https://digital-guestbook-pi.vercel.app"
   },
 
   section_order: [
