@@ -173,6 +173,17 @@ window.INVITATION_DATA = {
 
   rsvp_endpoint: "",
 
+  // Buku tamu Lembar Kabar (opsional). Bila url + anonKey terisi, ucapan & RSVP disimpan di buku tamu
+  // bersama (bukan localStorage / Apps Script) dan ?to=KODE menyapa tamu + menampilkan QR check-in.
+  // Salin nilainya dari dasbor buku tamu: Pengaturan > Integrasi undangan. slug bawaannya `slug` di atas.
+  // appUrl (opsional): alamat aplikasi buku tamu; QR lalu berisi tautan /<slug>/u/<kode>, bukan kode mentah.
+  guestbook: {
+    url: "",
+    anonKey: "",
+    slug: "",
+    appUrl: ""
+  },
+
   section_order: [
     "pembuka",
     "ayat",

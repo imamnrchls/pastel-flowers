@@ -37,10 +37,36 @@ Anda dapat menguji atau mempersonalisasi undangan langsung lewat *query string* 
 
 Untuk pratinjau cepat lewat konsol browser, tersedia juga helper `window.lkSampleNames(namaPria, namaWanita)` yang memperbarui nama panggilan serta memicu event `lk:names-updated`.
 
-## Mode RSVP: Lokal vs Google Apps Script
+## Mode RSVP: Lokal, Google Apps Script, atau Buku Tamu Lembar Kabar
 
-- **Mode Lokal (Default)**: Saat `rsvp_endpoint` bernilai `""`, konfirmasi kehadiran dan ucapan tamu disimpan di `localStorage` browser sebagai simulasi/pratinjau offline.
+- **Mode Lokal (Default)**: Saat `rsvp_endpoint` dan `guestbook` kosong, konfirmasi kehadiran dan ucapan tamu disimpan di `localStorage` browser sebagai simulasi/pratinjau offline.
 - **Mode Google Apps Script**: Isi `rsvp_endpoint` dengan URL Web App Google Apps Script untuk menyimpan dan memuat daftar RSVP/ucapan secara daring.
+- **Mode Buku Tamu Lembar Kabar**: Isi blok `guestbook` (di bawah). Bila `url` dan `anonKey` terisi, mode ini dipakai dan `rsvp_endpoint` diabaikan.
+
+## Integrasi Buku Tamu Lembar Kabar
+
+Dengan blok `guestbook`, ucapan dan RSVP tersimpan di buku tamu acara (Supabase), sehingga semua tamu melihat daftar yang sama, mempelai bisa memoderasi dan mengekspornya, dan tamu yang datang bisa check-in di kiosk dengan QR.
+
+```js
+guestbook: { url: "https://PROYEK.supabase.co", anonKey: "ANON_KEY", slug: "nadia-dimas", appUrl: "https://bukutamu.lembarkabar.web.id" }
+```
+
+Salin nilainya dari dasbor buku tamu, **Pengaturan > Integrasi undangan**. Acara perlu fitur `embed` (dan `rsvp` untuk konfirmasi kehadiran). `anonKey` adalah kunci publik Supabase yang memang boleh tampil di halaman. `slug` bawaannya `slug` di `data/invitation.js`. `appUrl` opsional.
+
+Perilaku halaman:
+
+- Memuat ringkasan dan 6 ucapan terbaru, tombol **Tampilkan Lebih Banyak** memuat yang lebih lama, dan daftar menyegarkan diri tiap 30 detik selama bagian RSVP terlihat.
+- Mengirim nama, ucapan, kehadiran, dan jumlah tamu. Di mode ini ucapan wajib diisi, dan pilihan "Masih Ragu" disembunyikan karena buku tamu hanya mengenal hadir / tidak hadir. Bila moderasi aktif, tamu diberi tahu bahwa ucapan tampil setelah ditinjau mempelai.
+- Formulir dan daftar diganti kalimat singkat bila acara belum mulai, sudah selesai, diarsipkan, atau fitur `embed` mati. Tanpa fitur `rsvp`, pilihan kehadiran dan hitungan disembunyikan. Galat jaringan menampilkan tombol **Coba Lagi**.
+- Kiriman yang gagal aman diulang: klien menyimpan satu kunci per kiriman, jadi respons yang hilang tidak menggandakan ucapan.
+- **Tautan personal**: bila `?to=` berbentuk kode tamu (6 atau 8 karakter dari alfabet kode buku tamu; tab *QR undangan* di dasbor), sampul menyapa tamu dengan namanya, nama terisi otomatis, jumlah tamu dibatasi jatahnya, ucapan ditautkan ke kodenya, dan muncul kartu **Kode check-in** berisi QR untuk meja penerima tamu. QR memuat kode mentah, yang diterima pemindai kiosk; isi `appUrl` agar QR memuat tautan `/<slug>/u/<kode>`. Kode tak dikenal dan nama biasa (mis. `?to=Bapak+Surya`) disapa seperti biasa.
+
+Halaman harus dibuka lewat `http(s)` (bukan `file://`) karena klien dimuat sebagai modul. Tanpa itu, atau bila `guestbook` kosong, perilaku tetap seperti mode lokal.
+
+Berkas di `vendor/` disajikan dari repo ini, tidak ada skrip dari host lain:
+
+- `guestbook-client.js` (dan `.d.ts`): salinan **byte-identik** `public/embed/guestbook-client.js` dari repo `lembar-digital-guestbook` (commit `f42b24a`). Jangan diedit; untuk memperbarui, timpa dengan berkas terbaru. `.gitattributes` menjaga agar tidak diubah akhir barisnya.
+- `qrcode.mjs`: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4 (MIT, Kazuhiko Arase), `dist/qrcode.mjs` tanpa perubahan.
 
 ## Pratinjau Lokal
 
