@@ -1625,6 +1625,113 @@
     return sec;
   }
 
+  /* ---------- Guestbook (Lembar Kabar) ----------
+   * Opsional. Bila `guestbook` di data/invitation.js terisi (url + anonKey), ucapan & RSVP
+   * disimpan di buku tamu bersama (Supabase) lewat vendor/guestbook-client.js. Tanpa itu,
+   * mode lokal / Google Apps Script di bawah berjalan seperti biasa. */
+  const GB_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const GB_CODE_RE = new RegExp(`^(?:[${GB_CODE_ALPHABET}]{6}|[${GB_CODE_ALPHABET}]{8})$`, "i");
+  const GB_POLL_MS = 30000;
+  const GB_CODE_WAIT_MS = 2500;
+  const GB_MAX_PAX = 10;
+  const GB_CLOSED = {
+    event_not_found: "Buku tamu untuk undangan ini belum tersedia.",
+    event_not_started: "Buku tamu belum dibuka. Silakan kembali lagi nanti.",
+    event_ended: "Acara telah selesai dan ucapan tidak lagi diterima. Terima kasih atas doa Anda.",
+    event_archived: "Buku tamu telah ditutup. Terima kasih atas doa dan ucapan Anda.",
+    feature_off: "Formulir ucapan belum tersedia untuk undangan ini."
+  };
+
+  function getGuestbookConfig(data) {
+    const g = data && data.guestbook;
+    if (!g || typeof g !== "object") return null;
+    const url = String(g.url || "").trim().replace(/\/+$/, "");
+    const anonKey = String(g.anonKey || "").trim();
+    const slug = String(g.slug || data.slug || "").trim();
+    if (!url || !anonKey || !slug) return null;
+    if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url)) return null;
+    return { url, anonKey, slug, appUrl: String(g.appUrl || "").trim() };
+  }
+
+  // Satu koneksi per halaman: memuat klien, acara, dan (bila ?to= berbentuk kode) tamunya.
+  function connectGuestbook(cfg, param) {
+    const ctx = { cfg, gb: null, event: null, guest: null, code: null, error: null, settled: false };
+    const shaped = GB_CODE_RE.test(param || "") ? String(param).toUpperCase() : null;
+    ctx.load = function load() {
+      ctx.settled = false;
+      ctx.error = null;
+      ctx.ready = (async () => {
+        try {
+          if (!ctx.gb) {
+            const mod = await import("../vendor/guestbook-client.js");
+            ctx.gb = mod.createGuestbook({ url: cfg.url, anonKey: cfg.anonKey, slug: cfg.slug });
+          }
+          const [ev, gu] = await Promise.allSettled([ctx.gb.getEvent(), shaped ? ctx.gb.getGuest(shaped) : null]);
+          if (ev.status === "rejected") {
+            const reason = ev.reason || {};
+            ctx.error = { reason: reason.reason || "generic", message: reason.message || "Terjadi kendala. Coba lagi sebentar." };
+          } else {
+            ctx.event = ev.value;
+          }
+          ctx.guest = gu.status === "fulfilled" && gu.value ? gu.value : null;
+          ctx.code = ctx.guest ? shaped : null;
+        } catch {
+          ctx.error = { reason: "unavailable", message: "Formulir ucapan belum tersedia." };
+        }
+        ctx.settled = true;
+        return ctx;
+      })();
+      return ctx.ready;
+    };
+    ctx.shaped = Boolean(shaped);
+    ctx.load();
+    return ctx;
+  }
+
+  // Kartu "Kode check-in": QR berisi kode mentah (atau tautan /<slug>/u/<kode> bila appUrl diisi).
+  async function buildCheckinCard(guest, code, cfg) {
+    const { default: qrcode } = await import("../vendor/qrcode.mjs");
+    const qr = qrcode(0, "M");
+    qr.addData(cfg.appUrl ? `${cfg.appUrl.replace(/\/+$/, "")}/${cfg.slug}/u/${code}` : code);
+    qr.make();
+    const size = qr.getModuleCount();
+    const quiet = 4;
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "lk-checkin-qr");
+    svg.setAttribute("viewBox", `0 0 ${size + quiet * 2} ${size + quiet * 2}`);
+    svg.setAttribute("shape-rendering", "crispEdges");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `Kode QR check-in untuk ${guest.name}`);
+    const back = document.createElementNS(ns, "rect");
+    back.setAttribute("width", "100%");
+    back.setAttribute("height", "100%");
+    back.setAttribute("fill", "#fff");
+    const dots = document.createElementNS(ns, "path");
+    let d = "";
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
+        if (qr.isDark(row, col)) d += `M${col + quiet} ${row + quiet}h1v1h-1z`;
+      }
+    }
+    dots.setAttribute("d", d);
+    dots.setAttribute("fill", "#2D3326");
+    svg.append(back, dots);
+
+    const card = el("aside", "lk-checkin");
+    card.setAttribute("aria-labelledby", "lk-checkin-title");
+    const text = el("div", "lk-checkin-text");
+    const title = el("strong", "lk-checkin-title", "Kode check-in");
+    title.id = "lk-checkin-title";
+    text.append(
+      title,
+      el("span", "lk-checkin-code", code),
+      el("p", "lk-checkin-note", "Tunjukkan kode ini kepada penerima tamu di lokasi acara.")
+    );
+    card.append(svg, text);
+    return card;
+  }
+
   /* ---------- 9. Section: rsvp (Form + Seeded LocalStorage + Wishes List) ---------- */
   function createRsvpStore(data) {
     const endpoint = data.rsvp_endpoint ? String(data.rsvp_endpoint).trim() : "";
@@ -1726,7 +1833,8 @@
     };
   }
 
-  function renderRsvp(data, theme, labels, rawGuest) {
+  function renderRsvp(data, theme, labels, rawGuest, gbCtx) {
+    const gbMode = Boolean(gbCtx);
     const sec = el("section", "lk-section pf-rsvp");
     sec.id = "rsvp";
 
@@ -1748,9 +1856,19 @@
     lead.setAttribute("data-reveal", "up");
     sec.append(eyebrow, title, lead);
 
+    // Buku tamu: catatan keadaan (acara tutup, koneksi gagal) + tombol coba lagi
+    const gbNote = el("p", "lk-gb-note");
+    gbNote.setAttribute("role", "status");
+    gbNote.hidden = true;
+    const gbRetry = el("button", "lk-btn", "Coba Lagi");
+    gbRetry.type = "button";
+    gbRetry.hidden = true;
+    if (gbMode) sec.append(gbNote, gbRetry);
+
     const form = el("form", "lk-rsvp-form");
     form.setAttribute("data-reveal", "rise");
     form.noValidate = true;
+    if (gbMode) form.hidden = true;
 
     // Hidden Honeypot
     const hp = el("input", "lk-honeypot");
@@ -1774,7 +1892,7 @@
     nameInput.autocomplete = "name";
     nameInput.placeholder = "Tulis nama Anda";
     nameInput.setAttribute("aria-describedby", "lk-err-name");
-    if (rawGuest) nameInput.value = rawGuest;
+    if (rawGuest && !(gbMode && gbCtx.shaped && !gbCtx.guest)) nameInput.value = rawGuest;
 
     const nameMeta = el("div", "lk-field-meta");
     const nameErr = el("span", "lk-error");
@@ -1792,6 +1910,7 @@
       ["tidak", "Tidak Hadir"]
     ];
     attOptions.forEach(([val, text]) => {
+      if (gbMode && val === "ragu") return; // buku tamu hanya mengenal hadir / tidak hadir
       const wrap = el("label", "lk-pill-option");
       const radio = el("input");
       radio.type = "radio";
@@ -1807,21 +1926,29 @@
     attMeta.append(attErr);
     attFieldset.append(attLegend, attGroup, attMeta);
 
-    // 3. Guest Count Radio (1–5, default 1)
+    // 3. Guest Count Radio (1–5, default 1; buku tamu: sampai jatah tamu bila ?to= kode dikenal)
     const guestsFieldset = el("fieldset", "lk-fieldset");
     const guestsLegend = el("legend", "lk-label", "Jumlah Tamu (1–5)");
     const guestsGroup = el("div", "lk-guest-counts");
-    for (let i = 1; i <= 5; i++) {
-      const wrap = el("label", "lk-pill-option");
-      const radio = el("input");
-      radio.type = "radio";
-      radio.name = "guests";
-      radio.value = String(i);
-      radio.id = `lk-guests-${i}`;
-      if (i === 1) radio.checked = true;
-      wrap.append(radio, el("span", "lk-pill-label", `${i} Org`));
-      guestsGroup.append(wrap);
+    let guestsMax = 5;
+    function buildGuestOptions(top, chosen) {
+      guestsMax = top;
+      guestsLegend.textContent = `Jumlah Tamu (1–${top})`;
+      guestsGroup.replaceChildren();
+      const pick = Math.min(Math.max(chosen || 1, 1), top);
+      for (let i = 1; i <= top; i++) {
+        const wrap = el("label", "lk-pill-option");
+        const radio = el("input");
+        radio.type = "radio";
+        radio.name = "guests";
+        radio.value = String(i);
+        radio.id = `lk-guests-${i}`;
+        if (i === pick) radio.checked = true;
+        wrap.append(radio, el("span", "lk-pill-label", `${i} Org`));
+        guestsGroup.append(wrap);
+      }
     }
+    buildGuestOptions(5, 1);
     const guestsMeta = el("div", "lk-field-meta");
     const guestsErr = el("span", "lk-error");
     guestsErr.id = "lk-err-guests";
@@ -1830,18 +1957,20 @@
 
     // 4. Message Textarea (optional, max 500 + live counter)
     const msgField = el("div", "lk-field");
-    const msgLbl = el("label", "lk-label", "Doa & Ucapan (Opsional)");
+    const msgLbl = el("label", "lk-label", gbMode ? "Doa & Ucapan" : "Doa & Ucapan (Opsional)");
     msgLbl.htmlFor = "lk-rsvp-msg";
     const msgInput = el("textarea", "lk-textarea");
     msgInput.id = "lk-rsvp-msg";
     msgInput.name = "msg";
     msgInput.maxLength = 500;
     msgInput.placeholder = `Tulis doa terbaik untuk ${getCoupleShort(data)}`;
-    msgInput.setAttribute("aria-describedby", "lk-rsvp-counter");
+    msgInput.setAttribute("aria-describedby", "lk-err-msg lk-rsvp-counter");
     const msgMeta = el("div", "lk-field-meta");
+    const msgErr = el("span", "lk-error");
+    msgErr.id = "lk-err-msg";
     const msgCounter = el("span", "lk-counter", "0 / 500");
     msgCounter.id = "lk-rsvp-counter";
-    msgMeta.append(msgCounter);
+    msgMeta.append(msgErr, msgCounter);
     msgField.append(msgLbl, msgInput, msgMeta);
 
     // Submit & Status
@@ -1857,6 +1986,7 @@
     // Buku Ucapan (3-stat summary + paginated wishes)
     const wishesWrap = el("div", "lk-wishes-wrap");
     wishesWrap.setAttribute("data-reveal", "up");
+    if (gbMode) wishesWrap.hidden = true;
     const wishesHead = el("div", "lk-wishes-head");
     const wishesTitle = el("h3", "lk-wishes-title", labels.wishes_title);
     const wishesSummary = el("div", "lk-wishes-summary");
@@ -1872,8 +2002,48 @@
     wishesWrap.append(wishesHead, wishesList, moreWrap);
     sec.append(wishesWrap);
 
-    const store = createRsvpStore(data);
+    const store = gbMode ? null : createRsvpStore(data);
     let shownCount = WISHES_PAGE;
+    // Keadaan buku tamu (diisi setupGuestbook): kehadiran dikumpulkan?, kode tamu yang dikenal
+    let rsvpOn = true;
+    let gbCode = null;
+    let checkinEl = null;
+
+    // Tampilan daftar ucapan: { items, counts, remaining } untuk kedua mode
+    async function loadView() {
+      if (!gbMode) {
+        const all = await store.list();
+        return {
+          items: all.slice(0, shownCount),
+          counts: {
+            hadir: all.filter((w) => w.att === "hadir").length,
+            ragu: all.filter((w) => w.att === "ragu").length,
+            tidak: all.filter((w) => w.att === "tidak").length
+          },
+          empty: !all.length,
+          remaining: all.length - shownCount
+        };
+      }
+      const gb = gbCtx.gb;
+      const limit = Math.min(200, Math.max(WISHES_PAGE, shownCount));
+      const [page, sum] = await Promise.allSettled([gb.listMessages({ limit }), gb.getSummary()]);
+      if (page.status !== "fulfilled") throw page.reason;
+      const items = page.value.items.map((m) => ({
+        ts: Date.parse(m.createdAt) || Date.now(),
+        name: m.name,
+        att: m.attendance || "",
+        guests: 0,
+        msg: m.body
+      }));
+      const s = sum.status === "fulfilled" ? sum.value : null;
+      const visible = s ? s.visible : items.length;
+      return {
+        items: items.slice(0, shownCount),
+        counts: s ? { hadir: s.hadir, tidak: s.tidak, ucapan: visible } : { ucapan: visible },
+        empty: !items.length,
+        remaining: page.value.next ? Math.max(1, visible - shownCount) : items.length - shownCount
+      };
+    }
     let isSubmitting = false;
     let lastSubmitTime = 0;
     let lastSignature = "";
@@ -1898,32 +2068,34 @@
     });
 
     async function renderWishesList() {
-      let items = [];
+      let view;
       try {
-        items = await store.list();
+        view = await loadView();
       } catch {
-        wishesList.replaceChildren(el("li", "lk-wishes-empty", "Ucapan belum dapat dimuat. Silakan muat ulang halaman."));
+        // Polling yang gagal tidak menghapus daftar yang sudah tampil
+        if (!wishesList.children.length || wishesList.querySelector(".lk-wishes-empty")) {
+          wishesList.replaceChildren(el("li", "lk-wishes-empty", "Ucapan belum dapat dimuat. Silakan muat ulang halaman."));
+        }
         moreBtn.hidden = true;
         return;
       }
 
-      if (!items.length) {
+      if (view.empty) {
         wishesSummary.replaceChildren();
         wishesList.replaceChildren(el("li", "lk-wishes-empty", "Belum ada ucapan. Jadilah yang pertama mengirimkan doa restu."));
         moreBtn.hidden = true;
         return;
       }
 
-      const hadirCount = items.filter((w) => w.att === "hadir").length;
-      const raguCount = items.filter((w) => w.att === "ragu").length;
-      const tidakCount = items.filter((w) => w.att === "tidak").length;
+      const stats = gbMode
+        ? (rsvpOn
+          ? [[view.counts.hadir, "Hadir", "hadir"], [view.counts.ucapan, "Ucapan", "ucapan"], [view.counts.tidak, "Tidak Hadir", "tidak"]]
+          : [[view.counts.ucapan, "Ucapan", "ucapan"]])
+        : [[view.counts.hadir, "Hadir", "hadir"], [view.counts.ragu, "Ragu", "ragu"], [view.counts.tidak, "Tidak Hadir", "tidak"]];
 
       wishesSummary.replaceChildren();
-      [
-        [hadirCount, "Hadir", "hadir"],
-        [raguCount, "Ragu", "ragu"],
-        [tidakCount, "Tidak Hadir", "tidak"]
-      ].forEach(([num, text, key]) => {
+      wishesSummary.classList.toggle("lk-wishes-summary--solo", stats.length === 1);
+      stats.filter(([num]) => Number.isFinite(num)).forEach(([num, text, key]) => {
         const stat = el("div", `lk-wishes-stat lk-wishes-stat--${key}`);
         stat.append(
           el("span", "lk-wishes-stat-num", String(num)),
@@ -1933,7 +2105,7 @@
       });
 
       wishesList.replaceChildren();
-      items.slice(0, shownCount).forEach((w) => {
+      view.items.forEach((w) => {
         const li = el("li", "lk-wish-card");
         const top = el("div", "lk-wish-top");
 
@@ -1944,9 +2116,10 @@
         whoWrap.append(avatar, who);
 
         const badges = el("div", "lk-wish-badges");
-        const attBadge = el("span", `lk-wish-badge lk-wish-badge--${w.att}`, attLabelMap[w.att] || "Hadir");
-        badges.append(attBadge);
-        if (w.att !== "tidak" && w.guests >= 1) {
+        if (w.att) {
+          badges.append(el("span", `lk-wish-badge lk-wish-badge--${w.att}`, attLabelMap[w.att] || "Hadir"));
+        }
+        if (w.att && w.att !== "tidak" && w.guests >= 1) {
           badges.append(el("span", "lk-wish-badge", `${w.guests} Tamu`));
         }
 
@@ -1964,10 +2137,9 @@
         wishesList.append(li);
       });
 
-      const remaining = items.length - shownCount;
-      moreBtn.hidden = remaining <= 0;
-      if (remaining > 0) {
-        moreBtn.textContent = `Tampilkan Lebih Banyak (${remaining})`;
+      moreBtn.hidden = view.remaining <= 0;
+      if (view.remaining > 0) {
+        moreBtn.textContent = `Tampilkan Lebih Banyak (${view.remaining})`;
       }
     }
 
@@ -2004,18 +2176,28 @@
         nameInput.setAttribute("aria-invalid", "false");
       }
 
-      if (!att) {
+      const askRsvp = !gbMode || rsvpOn;
+      if (askRsvp && !att) {
         attErr.textContent = "Silakan pilih status kehadiran.";
         firstInvalid = firstInvalid || form.querySelector('input[name="att"]');
       } else {
         attErr.textContent = "";
       }
 
-      if (!Number.isInteger(guests) || guests < 1 || guests > 5) {
-        guestsErr.textContent = "Pilih jumlah tamu antara 1 hingga 5.";
+      if (askRsvp && (!Number.isInteger(guests) || guests < 1 || guests > guestsMax)) {
+        guestsErr.textContent = `Pilih jumlah tamu antara 1 hingga ${guestsMax}.`;
         firstInvalid = firstInvalid || form.querySelector('input[name="guests"]');
       } else {
         guestsErr.textContent = "";
+      }
+
+      if (gbMode && !msg) {
+        msgErr.textContent = "Ucapan wajib diisi.";
+        msgInput.setAttribute("aria-invalid", "true");
+        firstInvalid = firstInvalid || msgInput;
+      } else {
+        msgErr.textContent = "";
+        msgInput.setAttribute("aria-invalid", "false");
       }
 
       if (firstInvalid) {
@@ -2054,18 +2236,45 @@
       };
 
       try {
-        await store.add(payload);
+        let thanks = "Terima kasih, konfirmasi & doa Anda telah tercatat.";
+        if (gbMode) {
+          // Klien menyimpan satu kunci per kiriman: mengulang kiriman yang gagal tidak menggandakan ucapan.
+          const result = await gbCtx.gb.submit({
+            name: payload.name,
+            wish: msg,
+            code: gbCode,
+            attendance: rsvpOn ? (att === "tidak" ? "tidak" : "hadir") : null,
+            pax: rsvpOn && att === "hadir" ? guests : null
+          });
+          if (result.awaitingModeration) {
+            thanks += " Ucapan Anda akan tampil setelah ditinjau oleh kedua mempelai.";
+          }
+        } else {
+          await store.add(payload);
+        }
         lastSubmitTime = Date.now();
         lastSignature = sig;
         msgInput.value = "";
         msgCounter.textContent = "0 / 500";
         statusEl.className = "lk-form-status";
-        statusEl.textContent = "Terima kasih, konfirmasi & doa Anda telah tercatat.";
+        statusEl.textContent = thanks;
         showToast("Konfirmasi & doa Anda terkirim");
         await renderWishesList();
-      } catch {
+      } catch (err) {
         statusEl.className = "lk-form-status is-error";
-        statusEl.textContent = "Gagal mengirim, coba lagi.";
+        const reason = gbMode && err ? err.reason : "";
+        if (reason && reason !== "event_not_found" && GB_CLOSED[reason]) {
+          closeGuestbook(GB_CLOSED[reason]);
+          statusEl.textContent = "";
+        } else if (reason === "invalid_code") {
+          gbCode = null;
+          if (checkinEl) { checkinEl.remove(); checkinEl = null; }
+          statusEl.textContent = `${err.message} Silakan kirim sekali lagi.`;
+        } else if (gbMode && err && err.message && reason !== "network" && reason !== "generic") {
+          statusEl.textContent = err.message;
+        } else {
+          statusEl.textContent = "Gagal mengirim, coba lagi.";
+        }
       } finally {
         isSubmitting = false;
         submitBtn.disabled = false;
@@ -2074,7 +2283,85 @@
       }
     });
 
-    renderWishesList();
+    /* ----- Buku tamu: keadaan acara, tamu pribadi, polling ----- */
+    function showGbNote(text, withRetry) {
+      gbNote.textContent = text || "";
+      gbNote.hidden = !text;
+      gbRetry.hidden = !withRetry;
+    }
+
+    function closeGuestbook(text) {
+      form.hidden = true;
+      wishesWrap.hidden = true;
+      if (checkinEl) { checkinEl.remove(); checkinEl = null; }
+      showGbNote(text, false);
+    }
+
+    let watching = false;
+    function watchGuestbook() {
+      if (watching) return;
+      watching = true;
+      let visible = typeof IntersectionObserver !== "function";
+      if (!visible) {
+        new IntersectionObserver((entries) => {
+          visible = entries[entries.length - 1].isIntersecting;
+        }).observe(sec);
+      }
+      setInterval(() => {
+        if (visible && !document.hidden && !isSubmitting && !wishesWrap.hidden) renderWishesList();
+      }, GB_POLL_MS);
+    }
+
+    async function setupGuestbook() {
+      showGbNote("", false);
+      const ctx = await gbCtx.ready;
+      if (ctx.error) {
+        const retryable = ctx.error.reason === "network" || ctx.error.reason === "generic" || ctx.error.reason === "unavailable";
+        if (GB_CLOSED[ctx.error.reason] && ctx.error.reason !== "event_not_found") return closeGuestbook(GB_CLOSED[ctx.error.reason]);
+        return showGbNote(ctx.error.message, retryable);
+      }
+      const info = ctx.event;
+      if (!info) return closeGuestbook(GB_CLOSED.event_not_found);
+      if (info.state !== "active") return closeGuestbook(GB_CLOSED[`event_${info.state}`] || GB_CLOSED.feature_off);
+      if (info.features && info.features.embed === false) return closeGuestbook(GB_CLOSED.feature_off);
+
+      rsvpOn = Boolean(info.features && info.features.rsvp);
+      attFieldset.hidden = !rsvpOn;
+      guestsFieldset.hidden = !rsvpOn;
+
+      const guest = ctx.guest;
+      gbCode = ctx.code;
+      if (guest) {
+        nameInput.value = guest.name;
+        buildGuestOptions(guest.maxPax > 0 ? Math.min(guest.maxPax, GB_MAX_PAX) : 5, guest.rsvpPax);
+        if (rsvpOn && guest.rsvpStatus) {
+          const pre = form.querySelector(`#lk-att-${guest.rsvpStatus}`);
+          if (pre) pre.checked = true;
+        }
+        buildCheckinCard(guest, gbCode, gbCtx.cfg).then((card) => {
+          if (!gbCode) return;
+          checkinEl = card;
+          form.after(card);
+        }).catch(() => { /* kartu hanya pelengkap; formulir tetap berfungsi */ });
+      }
+
+      form.hidden = false;
+      wishesWrap.hidden = false;
+      await renderWishesList();
+      watchGuestbook();
+    }
+
+    if (gbMode) {
+      gbRetry.addEventListener("click", async () => {
+        gbRetry.disabled = true;
+        await gbCtx.load();
+        gbRetry.disabled = false;
+        setupGuestbook();
+      });
+      setupGuestbook();
+    } else {
+      renderWishesList();
+    }
     return sec;
   }
 
@@ -2219,7 +2506,7 @@
   }
 
   /* ---------- Bootstrap ---------- */
-  function init() {
+  async function init() {
     const data = window.INVITATION_DATA;
     if (!data || !window.LKThemes) return;
 
@@ -2241,7 +2528,18 @@
     const labels = Object.assign({}, DEFAULT_LABELS, theme.labels || {});
 
     // Guest name from ?to= or ?kepada= (trimmed, max 80 chars)
-    const rawGuest = (params.get("to") || params.get("kepada") || "").trim().slice(0, 80);
+    const rawParam = (params.get("to") || params.get("kepada") || "").trim().slice(0, 80);
+
+    // Buku tamu Lembar Kabar (opsional). Bila ?to= berbentuk kode undangan, tamunya dicari lebih dulu
+    // (maks. GB_CODE_WAIT_MS) agar sampul tidak menyapa "K7M2QX9P".
+    const gbCfg = getGuestbookConfig(data);
+    const gbCtx = gbCfg ? connectGuestbook(gbCfg, rawParam) : null;
+    let rawGuest = rawParam;
+    if (gbCtx && gbCtx.shaped) {
+      await Promise.race([gbCtx.ready, new Promise((resolve) => setTimeout(resolve, GB_CODE_WAIT_MS))]);
+      if (gbCtx.guest) rawGuest = gbCtx.guest.name;
+      else if (!gbCtx.settled) rawGuest = "";
+    }
     const displayGuest = rawGuest || labels.default_guest;
 
     const coupleShort = getCoupleShort(data);
@@ -2268,7 +2566,7 @@
       cerita: () => renderCerita(data, theme, labels),
       galeri: () => renderGaleri(data, theme, labels),
       hadiah: () => renderHadiah(data, theme, labels),
-      rsvp: () => renderRsvp(data, theme, labels, rawGuest),
+      rsvp: () => renderRsvp(data, theme, labels, rawGuest, gbCtx),
       penutup: () => renderPenutup(data, theme, labels)
     };
 
