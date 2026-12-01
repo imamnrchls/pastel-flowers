@@ -68,6 +68,17 @@ Berkas di `vendor/` disajikan dari repo ini, tidak ada skrip dari host lain:
 - `guestbook-client.js` (dan `.d.ts`): salinan **byte-identik** `public/embed/guestbook-client.js` dari repo `lembar-digital-guestbook` (commit `f42b24a`). Jangan diedit; untuk memperbarui, timpa dengan berkas terbaru. `.gitattributes` menjaga agar tidak diubah akhir barisnya.
 - `qrcode.mjs`: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4 (MIT, Kazuhiko Arase), `dist/qrcode.mjs` tanpa perubahan.
 
+## Layar Ucapan Bertema (`/layar`)
+
+Layar proyektor untuk hari acara, bertema Pastel Flowers (parchment, bingkai emas, segel lilin mawar, anggrek). Mesinnya dipakai bersama dari buku tamu Lembar Kabar (`vendor/guestbook-layar.js`); tampilannya ada di `layar/`.
+
+- Alamat: `/layar/` (di server statis, `layar/index.html`). Membaca blok `guestbook` di `data/invitation.js` yang sama dengan undangan. Acara perlu fitur **Layar ucapan** (`layar`) menyala.
+- Dua tampilan: `spotlight` (satu ucapan besar, bawaan) dan `wall` (dinding 3x3 ucapan terbaru). Pilih lewat `?mode=wall`, `?wall`, atau `layar: { mode: "wall" }` di `data/invitation.js`. Papan ketik: `F` layar penuh, `M` ganti tampilan, `Spasi` ucapan berikutnya.
+- Pratinjau tanpa server: `/layar/?demo` memutar umpan contoh. Tanpa blok `guestbook`, layar juga masuk mode demo.
+- Opsional di `data/invitation.js`: `layar: { mode, pollMs, dwellMs, wallSize }`. Alamat juga menerima `?poll=` dan `?dwell=` (milidetik).
+- Pasang di dasbor buku tamu: **Pengaturan > Alamat layar ucapan bertema** isi `https://DOMAIN-UNDANGAN/layar/`. Tombol "Layar ucapan" di tab Ringkasan lalu membuka layar ini.
+- `vendor/guestbook-layar.js` (dan `.d.ts`) adalah salinan byte-identik dari `public/embed/` repo `lembar-digital-guestbook` (commit `f42b24a`); jangan diedit, timpa bila mesin diperbarui.
+
 ## Pratinjau Lokal
 
 Jalankan server statis dari folder proyek agar pemuatan aset dan modul berjalan normal tanpa pembatasan `file://`:
