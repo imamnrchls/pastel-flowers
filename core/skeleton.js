@@ -426,6 +426,7 @@
       };
     }
 
+    audio.addEventListener('playing', () => window.showMusicCredit(btn, audio.src));
     audio.src = url;
     audio.loop = true;
     audio.preload = "none";

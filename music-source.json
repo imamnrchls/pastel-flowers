@@ -1,0 +1,13 @@
+{
+  "title": "Goldberg Variations, BWV 988 - Variatio 18",
+  "composer": "J. S. Bach (public domain)",
+  "piano": "Kimiko Ishizaka",
+  "project": "https://opengoldbergvariations.org/",
+  "recording": "https://archive.org/details/OpenGoldbergVariations",
+  "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "evidence": "https://archive.org/metadata/OpenGoldbergVariations",
+  "source": "https://archive.org/download/OpenGoldbergVariations/KimikoIshizaka-J.s.Bach--open-GoldbergVariationsBwv988piano-19Variatio18A1Clav.CanoneAllaSexta.mp3",
+  "sourceSHA256": "3d7d3f8a7529747064261768dd7b0479a549ccb37f1b3731da0019c28a7fed97",
+  "edits": "Full recording, 1.4 s fade-in, MP3 128 kbps, looped during playback",
+  "sha256": "03702d1afa07f3a1c16fe8106255f4a42d514b396a15dc3d7e549a1dbb147a0f"
+}
